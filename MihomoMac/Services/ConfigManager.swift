@@ -260,5 +260,6 @@ final class ConfigManager {
         if externalController.isEmpty {
             throw ConfigError.missingExternalController
         }
+        _ = try ConfigParser.parseWiFiProxySelections(dict["x-mihomo-mac"])
     }
 }

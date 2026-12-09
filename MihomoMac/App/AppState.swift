@@ -14,6 +14,8 @@ final class AppState {
     let wifiMonitor = WiFiMonitor()
     private var pendingProxyState: Bool?
     private var proxyChangeTask: Task<Void, Never>?
+    private var pendingWiFiSelectionSSID: String?
+    private var wifiSelectionTask: Task<Void, Never>?
     private var apiSyncTask: Task<Void, Never>?
     private var proxyFetchID = UUID()
     var mihomoAPI: MihomoAPI?
@@ -42,6 +44,7 @@ final class AppState {
         }
         wifiMonitor.onSSIDChanged = { [weak self] ssid in
             self?.applyWiFiRule(for: ssid)
+            self?.queueWiFiProxySelection(for: ssid)
         }
         mihomoProcess.onRunningChanged = { [weak self] running in
             guard let self else { return }
@@ -58,6 +61,9 @@ final class AppState {
                     }
                 }
             } else {
+                wifiSelectionTask?.cancel()
+                wifiSelectionTask = nil
+                pendingWiFiSelectionSSID = nil
                 proxyFetchID = UUID()
                 if systemProxy.isEnabled || proxyChangeTask != nil || systemProxy.lastError != nil {
                     queueProxyChange(false)
@@ -171,10 +177,9 @@ final class AppState {
 
     func setWiFiRulesEnabled(_ enabled: Bool) {
         appConfig.wifiRulesEnabled = enabled
+        updateWiFiMonitoring()
         if enabled {
-            wifiMonitor.start()
-        } else {
-            wifiMonitor.stop()
+            applyWiFiRule(for: wifiMonitor.ssid)
         }
     }
 
@@ -197,10 +202,47 @@ final class AppState {
         queueProxyChange(enabled)
     }
 
+    private func updateWiFiMonitoring() {
+        if appConfig.wifiRulesEnabled || mihomoConfig?.wifiProxySelections.isEmpty == false {
+            wifiMonitor.start()
+        } else {
+            wifiMonitor.stop()
+        }
+    }
+
+    private func queueWiFiProxySelection(for ssid: String?) {
+        guard mihomoProcess.canEnableProxy, mihomoProcess.status == .running else { return }
+        pendingWiFiSelectionSSID = ssid
+        guard wifiSelectionTask == nil,
+              mihomoConfig?.wifiProxySelections.selection(for: ssid) != nil,
+              let api = mihomoAPI else { return }
+
+        wifiSelectionTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, let ssid = pendingWiFiSelectionSSID {
+                pendingWiFiSelectionSSID = nil
+                guard let selections = mihomoConfig?.wifiProxySelections.selection(for: ssid) else { continue }
+                for (group, member) in selections {
+                    guard !Task.isCancelled, wifiMonitor.ssid == ssid else { break }
+                    do {
+                        try await api.selectProxy(group: group, name: member)
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        print("[AppState] Failed to apply Wi-Fi selection for \(group): \(error.localizedDescription)")
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                await fetchProxies()
+            }
+            if !Task.isCancelled { wifiSelectionTask = nil }
+        }
+    }
+
     // MARK: - Config
 
     func loadConfig() {
         let configURL = configManager.activeConfigFileURL
+        defer { updateWiFiMonitoring() }
 
         do {
             let config = try ConfigParser.parse(fileURL: configURL)
@@ -229,15 +271,13 @@ final class AppState {
     // MARK: - Process
 
     func startMihomo() {
+        guard !mihomoProcess.isRunning else { return }
         guard let mihomoURL = appConfig.mihomoURL else {
             mihomoProcess.status = .error("Mihomo binary path not set")
             return
         }
 
-        if configStatus != .loaded {
-            loadConfig()
-        }
-
+        loadConfig()
         guard case .loaded = configStatus else {
             mihomoProcess.status = .error("Config not loaded")
             return
@@ -271,9 +311,10 @@ final class AppState {
             // Brief pause so process terminates cleanly
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        loadConfig()
         if wasRunning {
             startMihomo()
+        } else {
+            loadConfig()
         }
     }
 
@@ -350,7 +391,11 @@ final class AppState {
     }
 
     func selectProxy(group: String, name: String) async throws {
-        try await mihomoAPI?.selectProxy(group: group, name: name)
+        guard let api = mihomoAPI else { return }
+        let selectionTask = wifiSelectionTask
+        await selectionTask?.value
+        guard !Task.isCancelled, selectionTask?.isCancelled != true, mihomoAPI === api else { return }
+        try await api.selectProxy(group: group, name: name)
         await fetchProxies()
     }
 
@@ -399,6 +444,7 @@ final class AppState {
                 guard !Task.isCancelled else { return }
                 self.mihomoVersion = version.version
                 self.mihomoProcess.status = .running
+                self.queueWiFiProxySelection(for: self.wifiMonitor.ssid)
                 let configs = try? await api.getConfigs()
                 guard !Task.isCancelled else { return }
                 if let configs {

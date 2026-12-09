@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-09
+
+### Added
+
+- Select proxy group members by Wi-Fi network in each YAML profile, with an optional default for unlisted networks.
+
 ## 0.2.1 - 2026-12-09
 
 ### Added

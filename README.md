@@ -16,6 +16,7 @@ MihomoMac manages a separately installed mihomo executable. It does not bundle a
 - Switch between Rule, Global, and Direct modes.
 - Enable macOS System Proxy separately from the mihomo process.
 - Switch System Proxy on or off for specific Wi-Fi networks.
+- Choose default proxy group members by Wi-Fi network in each YAML profile.
 - Launch at login and automatically start mihomo.
 - Copy local proxy environment-variable exports from the menu bar.
 
@@ -92,6 +93,29 @@ New profiles contain a minimal starter configuration. Check their controller add
 System Proxy is a separate switch that changes macOS HTTP, HTTPS, and SOCKS proxy settings. Stopping mihomo or quitting MihomoMac disables the proxy through the app's cleanup path. Previous custom proxy settings are not saved for restoration.
 
 In **Settings → Wi-Fi Rules**, enable **Switch System Proxy by Wi-Fi network** and allow location access so macOS can provide the network name. Choose **Keep Current**, **On**, or **Off** for **Other Wi-Fi networks**. To add an exception, enter an SSID or choose **Use Current**, select **On** or **Off**, and click **Add**. For example, select **On** for other networks and add your home network with **Off**. The app applies the rule when mihomo starts, when you join a network, or when you change the action for the current network. You can override it manually until the next such event. If macOS cannot provide a Wi-Fi name, the proxy keeps its current setting.
+
+## Default proxy selection by Wi-Fi
+
+Add a top-level `x-mihomo-mac` block to a profile's YAML:
+
+```yaml
+x-mihomo-mac:
+  wifi:
+    "Home Wi-Fi":
+      Proxy: DIRECT
+    "Office":
+      Proxy: Frankfurt
+  default:
+    Proxy: Amsterdam
+```
+
+`Home Wi-Fi` and `Office` are the exact Wi-Fi names (SSIDs). `Proxy` is the name of a `type: select` group in the same profile. `DIRECT`, `Frankfurt`, and `Amsterdam` must be members of that group. You can list multiple groups for an SSID or for `default`.
+
+The optional `default` applies to Wi-Fi networks without their own entry. An exact SSID match uses that network's choices. If macOS cannot provide the SSID, or the network is unlisted and `default` is omitted, the current selection stays in place.
+
+Allow location access so macOS can provide the SSID. MihomoMac applies the selection when the kernel starts, when you switch profiles while it is running, and when the Wi-Fi network changes. Restart mihomo after editing the active profile to load the new rules. A manual selection takes effect until the next event that applies a rule for that group.
+
+MihomoMac applies these rules through the controller API independently of the macOS System Proxy settings. The mihomo kernel ignores the `x-mihomo-mac` block.
 
 ## Local data and privacy
 

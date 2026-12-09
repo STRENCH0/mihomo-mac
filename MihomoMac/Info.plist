@@ -28,8 +28,8 @@
 		<true/>
 	</dict>
 	<key>NSLocationUsageDescription</key>
-	<string>MihomoMac uses your Wi-Fi network name to apply your System Proxy rules.</string>
+	<string>MihomoMac uses your Wi-Fi network name to apply your proxy rules.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>MihomoMac uses your Wi-Fi network name to apply your System Proxy rules.</string>
+	<string>MihomoMac uses your Wi-Fi network name to apply your proxy rules.</string>
 </dict>
 </plist>
