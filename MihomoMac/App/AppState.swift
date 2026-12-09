@@ -14,6 +14,8 @@ final class AppState {
     let wifiMonitor = WiFiMonitor()
     private var pendingProxyState: Bool?
     private var proxyChangeTask: Task<Void, Never>?
+    private var apiSyncTask: Task<Void, Never>?
+    private var proxyFetchID = UUID()
     var mihomoAPI: MihomoAPI?
     var webSocket: MihomoWebSocket?
     var mihomoVersion: String?
@@ -43,10 +45,23 @@ final class AppState {
         }
         mihomoProcess.onRunningChanged = { [weak self] running in
             guard let self else { return }
+            apiSyncTask?.cancel()
+            apiSyncTask = nil
             if running {
                 wifiMonitor.refreshForKernelStart()
-            } else if systemProxy.isEnabled || proxyChangeTask != nil || systemProxy.lastError != nil {
-                queueProxyChange(false)
+                apiSyncTask = Task { [weak self] in
+                    await self?.waitForAPI()
+                    while !Task.isCancelled, self?.mihomoProcess.status == .running {
+                        try? await Task.sleep(for: .seconds(30))
+                        guard !Task.isCancelled, let self else { return }
+                        await self.fetchProxies()
+                    }
+                }
+            } else {
+                proxyFetchID = UUID()
+                if systemProxy.isEnabled || proxyChangeTask != nil || systemProxy.lastError != nil {
+                    queueProxyChange(false)
+                }
             }
         }
         if appConfig.wifiRulesEnabled {
@@ -233,9 +248,6 @@ final class AppState {
             configFileURL: configManager.activeConfigFileURL,
             configDirURL: configManager.configsDirURL
         )
-        Task {
-            await waitForAPI()
-        }
     }
 
     func stopMihomo() {
@@ -286,8 +298,12 @@ final class AppState {
 
     func fetchProxies() async {
         guard let api = mihomoAPI else { return }
+        let fetchID = UUID()
+        proxyFetchID = fetchID
         do {
             let response = try await api.getProxies()
+            guard !Task.isCancelled, proxyFetchID == fetchID, mihomoAPI === api else { return }
+
             var proxiesMap: [String: ProxyData] = [:]
             for (key, data) in response.proxies {
                 proxiesMap[key] = ProxyData(
@@ -303,6 +319,7 @@ final class AppState {
                     providerName: data.providerName
                 )
             }
+            let previousProxies = allProxies
             allProxies = proxiesMap
 
             let globalAll = proxiesMap["GLOBAL"]?.all ?? []
@@ -318,10 +335,14 @@ final class AppState {
                     .sorted { $0.name < $1.name }
                 : orderedGroups
 
+            var delays = proxyDelays
             for (name, proxy) in proxiesMap {
-                if let delay = proxy.lastDelay {
-                    proxyDelays[name] = delay
+                if let latest = proxy.history.last, latest != previousProxies[name]?.history.last {
+                    delays[name] = latest.delay
                 }
+            }
+            if delays != proxyDelays {
+                proxyDelays = delays
             }
         } catch {
             // Silently fail — proxies are non-critical
@@ -363,6 +384,7 @@ final class AppState {
         guard let api = mihomoAPI else { return }
 
         for _ in 0..<10 {
+            guard !Task.isCancelled else { return }
             if !mihomoProcess.isRunning {
                 let lastOutput = mihomoProcess.processOutput.suffix(5).joined(separator: "\n")
                 let detail = lastOutput.isEmpty ? "no output" : lastOutput
@@ -371,11 +393,15 @@ final class AppState {
             }
 
             try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
             do {
                 let version = try await api.getVersion()
+                guard !Task.isCancelled else { return }
                 self.mihomoVersion = version.version
                 self.mihomoProcess.status = .running
-                if let configs = try? await api.getConfigs() {
+                let configs = try? await api.getConfigs()
+                guard !Task.isCancelled else { return }
+                if let configs {
                     self.currentMode = configs.mode
                 }
                 self.processStartTime = Date()
@@ -384,6 +410,7 @@ final class AppState {
                 self.webSocket?.connectMemory()
                 self.webSocket?.connectLogs()
                 await self.fetchProxies()
+                guard !Task.isCancelled else { return }
                 self.networkMonitor.start()
                 return
             } catch {
@@ -391,6 +418,7 @@ final class AppState {
             }
         }
 
+        guard !Task.isCancelled else { return }
         if !mihomoProcess.isRunning {
             let lastOutput = mihomoProcess.processOutput.suffix(5).joined(separator: "\n")
             let detail = lastOutput.isEmpty ? "no output" : lastOutput

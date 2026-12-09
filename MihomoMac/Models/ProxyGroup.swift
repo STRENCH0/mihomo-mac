@@ -114,7 +114,7 @@ struct ProxyData: Codable, Identifiable {
     }
 }
 
-struct ProxyHistory: Codable {
+struct ProxyHistory: Codable, Equatable {
     let time: String
     let delay: Int
 }

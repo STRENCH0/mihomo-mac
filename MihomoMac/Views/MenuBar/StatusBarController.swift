@@ -198,13 +198,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         for member in members.prefix(30) {
             let memberItem = NSMenuItem()
             let isCurrent = member == group.now
-            let delay = appState.proxyDelays[member]
 
             let memberView = ClickableMenuItemView(
                 rootView: ProxyMemberView(
                     name: member,
                     isCurrent: isCurrent,
-                    delay: delay
+                    appState: appState
                 ),
                 frame: NSRect(x: 0, y: 0, width: 260, height: 22)
             )
@@ -515,7 +514,11 @@ private struct StatusBarTrafficView: View {
 private struct ProxyMemberView: View {
     let name: String
     let isCurrent: Bool
-    let delay: Int?
+    let appState: AppState
+
+    private var delay: Int? {
+        appState.proxyDelays[name]
+    }
 
     var body: some View {
         HStack(spacing: 6) {

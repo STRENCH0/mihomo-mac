@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-09
+
+### Added
+
+- Refresh proxy latency from mihomo every 30 seconds, including while a proxy submenu is open.
+
 ## 0.2.0 - 2026-11-20
 
 ### Added
